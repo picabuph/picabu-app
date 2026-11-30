@@ -156,6 +156,37 @@
     catch(e) { console.warn("Firebase deshacerSinVideo:", e); }
   };
 
+  // ── TARIFAS DE FOTOS EXTRAS — sincronizadas entre dispositivos ──
+  const TARIFAS_REF = doc(db, "picabu", "tarifas");
+  window.saveTarifasToFirebase = function(tarifas) {
+    setDoc(TARIFAS_REF, { tarifas, updated: new Date().toISOString() }).catch(e => alert('No se pudo guardar la tarifa en la nube: ' + (e?.message || e)));
+  };
+  onSnapshot(TARIFAS_REF, (snap) => {
+    if (snap.exists() && snap.data()?.tarifas) {
+      if (typeof window.setTarifasFromFirebase === 'function') window.setTarifasFromFirebase(snap.data().tarifas);
+    } else if (!snap.metadata.fromCache) {
+      // Primera vez: subir las tarifas ya editadas en este dispositivo
+      const local = (() => { try { return JSON.parse(localStorage.getItem('picabu_tarifas_fotos') || 'null'); } catch(e) { return null; } })();
+      if (local) window.saveTarifasToFirebase(local);
+    }
+  }, err => console.warn('[tarifas]', err));
+
+  // ── MARCAS "CARGADO EN EXCEL" — sincronizadas entre dispositivos ──
+  const EXCEL_REF = doc(db, "picabu", "excel");
+  window.saveExcelToFirebase = function(cargados) {
+    if (!Object.keys(cargados).length) return;
+    setDoc(EXCEL_REF, { cargados }, { merge: true }).catch(e => alert('No se pudo guardar la marca de Excel en la nube: ' + (e?.message || e)));
+  };
+  onSnapshot(EXCEL_REF, (snap) => {
+    const remotas = snap.data()?.cargados || {};
+    if (!snap.metadata.fromCache) {
+      // Subir las marcas que solo existían en este dispositivo
+      const local = (() => { try { return JSON.parse(localStorage.getItem('picabu_excel_cargados') || '{}'); } catch(e) { return {}; } })();
+      if (!Array.isArray(local) && Object.keys(local).some(k => !remotas[k])) window.saveExcelToFirebase(local);
+    }
+    if (typeof window.setExcelFromFirebase === 'function') window.setExcelFromFirebase(remotas);
+  }, err => console.warn('[excel]', err));
+
   // ── PRODUCTOS (lista de precios) — sincronizada en Firebase para que funcione en cualquier origen ──
   const PRODUCTOS_REF = doc(db, "picabu", "productos");
   window._dbProductos = [];
@@ -974,6 +1005,8 @@ header { background:var(--marron-d); padding:14px 20px; display:flex; align-item
         <div style="display:flex;gap:32px;flex-wrap:wrap;margin-top:12px;">
           <div><div style="font-size:11px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:#999;margin-bottom:8px;">Anito / Familia / 2-3 anos</div><div id="tarifas-fotos-general"></div></div>
           <div><div style="font-size:11px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:#999;margin-bottom:8px;">Recien nacidos / Maternidad</div><div id="tarifas-fotos-rn"></div></div>
+          <div><div style="font-size:11px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:#999;margin-bottom:8px;">Navidad</div><div id="tarifas-fotos-navidad"></div></div>
+          <div><div style="font-size:11px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:#999;margin-bottom:8px;">Lifestyle</div><div id="tarifas-fotos-lifestyle"></div></div>
         </div>
       </div>
     </div>
@@ -1261,6 +1294,8 @@ header { background:var(--marron-d); padding:14px 20px; display:flex; align-item
         <select id="fotos-tipo" onchange="recalcFotos()" style="border:1px solid var(--arena);border-radius:8px;padding:8px;font-family:'Montserrat',sans-serif;font-size:13px;background:#fff;">
           <option value="general">Sesión general</option>
           <option value="rn">Recién nacidos / Maternidad</option>
+          <option value="navidad">Sesión de Navidad</option>
+          <option value="lifestyle">Sesión lifestyle</option>
         </select>
         <input type="number" id="fotos-cant" placeholder="Cantidad de fotos" min="1" oninput="recalcFotos()" style="border:1px solid var(--arena);border-radius:8px;padding:8px;font-family:'Montserrat',sans-serif;font-size:13px;width:160px;">
         <span id="fotos-res" style="font-size:13px;color:var(--marron);font-weight:600;"></span>
@@ -1437,6 +1472,7 @@ window.setPedidosFromFirebase = function(lista) {
         return localX?.numPedido || '';
       })(),
       ...(x.precioBase != null && {precioBase: Number(x.precioBase)}),
+      ...(x.precioPack > 0 && {precioPack: Number(x.precioPack)}),
       ...(x.extCosto != null && {extCosto: Number(x.extCosto)}),
       ...(x.extHojas != null && {extHojas: Number(x.extHojas)}),
       ...(x.extPlantillas != null && {extPlantillas: Number(x.extPlantillas)}),
@@ -1474,6 +1510,7 @@ function load() {
         fotosDetalle: x.fotosDetalle || null,
         numPedido: x.numPedido || '',
         ...(x.precioBase != null && {precioBase: Number(x.precioBase)}),
+        ...(x.precioPack > 0 && {precioPack: Number(x.precioPack)}),
         ...(x.extCosto != null && {extCosto: Number(x.extCosto)}),
         ...(x.extHojas != null && {extHojas: Number(x.extHojas)}),
         ...(x.extPlantillas != null && {extPlantillas: Number(x.extPlantillas)}),
@@ -1595,7 +1632,7 @@ function sincronizarBackup() {
   .catch(e => console.error("Backup ERROR:", e));
 }
 
-function fmt(n) { return '$'+Number(n).toLocaleString('es-AR'); }
+function fmt(n) { return '$'+Number(n).toLocaleString('es-AR',{maximumFractionDigits:2}); }
 function fmtFechaCorta(iso) {
   if (!iso) return '?';
   const [y,m,d] = iso.split('-');
@@ -1850,7 +1887,7 @@ function prodRowHtml(ci, x, pi, showPrecio, allowNameEdit, prefijo, pedido) {
             : `<div style="flex:1;display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;"><input class="prod-nombre-edit" style="flex:1;min-width:0;" value="${nombreStr}" onblur="guardarNombreProd(${ci},${pi},this.value)" onclick="event.stopPropagation()"></div>`)
     : `<div class="prod-nombre" style="display:flex;align-items:center;gap:6px;overflow:hidden;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">${x.nombre||''}</span>${cantBadge}${extrasLabel}</div>`;
 
-  const precioHtml = showPrecio ? `<div class="prod-precio">${fmt(x.precio)}</div>` : '';
+  const precioHtml = showPrecio ? `<div class="prod-precio">${x.precioPack ? fmt(x.precioPack)+' pack' : fmt(x.precio)}</div>` : '';
 
   // Ícono ficha (solo en Diseño) — izquierda
   const fichaTiene = allowNameEdit && !!x.proveedor;
@@ -2544,14 +2581,15 @@ function genWA(i) {
   const grupos = [];
   p.prods.forEach(x => {
     if (x.soloWA) { grupos.push({nombre:x.nombre, precio:Number(x.precio||0), cant:1, soloWA:true, fotosDetalle:x.fotosDetalle}); return; }
-    const exist = grupos.find(g => !g.soloWA && g.nombre === x.nombre && g.precio === x.precio);
-    if (exist) { exist.cant++; } else { grupos.push({nombre:x.nombre, precio:Number(x.precio||0), cant:1}); }
+    const exist = grupos.find(g => !g.soloWA && g.nombre === x.nombre && g.precio === x.precio && g.pack === x.precioPack);
+    if (exist) { exist.cant++; } else { grupos.push({nombre:x.nombre, precio:Number(x.precio||0), cant:1, pack:x.precioPack}); }
   });
   const lista = grupos.map(g => {
     if (g.soloWA && g.fotosDetalle) {
       const {cant,ppu} = g.fotosDetalle;
       return `· ${cant} fotos extras × ${fmt(ppu)} c/u = *${fmt(cant*ppu)}*`;
     }
+    if (g.cant > 1 && g.pack) return `· ${g.cant} x ${g.nombre} (precio pack) = *${fmt(g.precio*g.cant)}*`;
     if (g.cant > 1) return `· ${g.cant} x ${g.nombre} — ${fmt(g.precio)} x${g.cant} = *${fmt(g.precio*g.cant)}*`;
     return `· ${g.nombre} — ${fmt(g.precio)}`;
   }).join('\n');
@@ -2666,7 +2704,7 @@ function abrirEditar(ci) {
   let fotosExtrasProd = null;
   p.prods.forEach(x => {
     if (x.soloWA && x.fotosDetalle) { fotosExtrasProd = x; return; }
-    const key = `${x.nombre}__${x.codigo}__${x.precio}__${x.marcoColor||''}`;
+    const key = `${x.nombre}__${x.codigo}__${x.precio}__${x.marcoColor||''}__${x.precioPack||''}`;
     const exist = agrupados.find(a => a.key === key);
     if (exist) { exist.cant++; } else { agrupados.push({key, x, cant:1}); }
   });
@@ -2687,6 +2725,10 @@ function abrirEditar(ci) {
       <input type="number" class="pf-inp pf-cant" placeholder="cant" min="1" value="${cant>1?cant:''}" style="text-align:center;padding:8px 6px;" oninput="recalc()">
       <button class="btn-rm" onclick="this.closest('.pf-row').remove();recalc()">×</button>
     </div>${_marcoColorHtml(id)}${_extrasDropHtml(id)}`;
+    if (x.precioPack && cant === x.cantTotal && cant > 1) {
+      div.dataset.pack = '1';
+      div.querySelector('.pf-price').value = x.precioPack;
+    }
     container.appendChild(div);
     // Mostrar selector de marco si el producto es enmarcado
     if (/enmarcado|cuadro/i.test(x.nombre||'')) {
@@ -2986,7 +3028,26 @@ function getExcelCargados() {
     return v;
   } catch(e) { return {}; } 
 }
-function saveExcelCargados(obj) { localStorage.setItem('picabu_excel_cargados', JSON.stringify(obj)); }
+function saveExcelCargados(obj) {
+  localStorage.setItem('picabu_excel_cargados', JSON.stringify(obj));
+  if (typeof window.saveExcelToFirebase === 'function') window.saveExcelToFirebase(obj);
+}
+// Marcas recibidas de Firebase: se unen con las de este dispositivo
+window.setExcelFromFirebase = function(remotas) {
+  localStorage.setItem('picabu_excel_cargados', JSON.stringify(Object.assign(getExcelCargados(), remotas)));
+  if (document.getElementById('tab-excel')?.classList.contains('active')) renderExcel();
+  actualizarExcelBadge();
+};
+// Un pack de fotos ocupa una sola fila en el Excel
+function _prodsExcel(p) {
+  const packs = new Set();
+  return p.prods.filter(x => {
+    if (!x.precioPack) return true;
+    const k = `${x.codigo||x.nombre}|||${x.precioPack}|||${x.cantTotal}`;
+    if (packs.has(k)) return false;
+    packs.add(k); return true;
+  });
+}
 
 function excelKey(p, x) {
   // Key que no depende de uid ni de índices — solo datos que nunca cambian
@@ -2995,7 +3056,7 @@ function excelKey(p, x) {
 
 function _excelCodigo(x) {
   if (x.soloWA && x.fotosDetalle) {
-    return x.fotosDetalle.tipo === 'rn' ? 'Extra-NB' : 'Extra-baby';
+    return codigoFotosExtra(x.fotosDetalle.tipo);
   }
   return x.codigo || '—';
 }
@@ -3014,7 +3075,7 @@ function renderExcel() {
   const yaEnExcel=[];
   // Ordenar pedidos por fecha de venta (más antiguo primero)
   const pedidosOrdenados=[...pedidos].sort((a,b)=>_excelFechaSort(a.fecha).localeCompare(_excelFechaSort(b.fecha)));
-  pedidosOrdenados.forEach(p=>p.prods.forEach(x=>{
+  pedidosOrdenados.forEach(p=>_prodsExcel(p).forEach(x=>{
     const key = excelKey(p, x);
     const row={fecha:p.fecha||'—',cliente:`${p.mama} / ${p.bebe}`,codigo:_excelCodigo(x),key};
     if(cargados[key]) yaEnExcel.push(row); else pendientes.push(row);
@@ -3088,7 +3149,7 @@ function actualizarExcelBadge() {
     if (parts.length !== 3) return false;
     const fechaPedido = new Date(parseInt(parts[2]), parseInt(parts[1])-1, parseInt(parts[0]));
     if (Math.floor((hoy - fechaPedido) / 86400000) < 3) return false;
-    return p.prods.some(x => !cargados[excelKey(p, x)]);
+    return _prodsExcel(p).some(x => !cargados[excelKey(p, x)]);
   });
   badge.style.display = tienePendienteAntiguo ? 'inline-block' : 'none';
 }
@@ -3398,19 +3459,38 @@ function toggleFotosExtras(){
   recalc();
 }
 
+// Con más de 1 unidad: permite indicar si el precio es por unidad o por el pack, y muestra la cuenta.
+function _actualizarLineaPrecio(row,cant,pack,unitario,subtotal){
+  let linea=row.querySelector('.pf-linea');
+  if(!linea){
+    linea=document.createElement('div');
+    linea.className='pf-linea';
+    linea.style.cssText='display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:12px;';
+    linea.innerHTML='<select class="pf-modo" style="border:1px solid var(--arena);border-radius:8px;padding:5px 8px;font-size:12px;font-family:inherit;background:#fff;"><option value="">El precio es por cada unidad</option><option value="1">El precio es por el pack completo</option></select><strong class="pf-subtotal"></strong>';
+    linea.querySelector('select').onchange=function(){ row.dataset.pack=this.value; recalc(); };
+    row.querySelector('.pf-top').after(linea);
+  }
+  linea.style.display=cant>1?'flex':'none';
+  linea.querySelector('select').value=pack?'1':'';
+  linea.querySelector('.pf-subtotal').textContent=pack?`Pack de ${cant} = ${fmt(subtotal)}`:`${cant} × ${fmt(unitario)} = ${fmt(subtotal)}`;
+}
+
 function recalc(){
   const prodTotal=Array.from(document.querySelectorAll('.pf-row')).reduce((s,row)=>{
     const precio=Number(row.querySelector('.pf-price')?.value||0);
     const extCosto=Number(row.querySelector('.pf-ext-cost')?.value||0);
     const cant=Math.max(1,Number(row.querySelector('.pf-cant')?.value||1));
-    return s+(precio+extCosto)*cant;
+    const pack=row.dataset.pack==='1'&&cant>1;
+    const subtotal=pack?precio+extCosto*cant:(precio+extCosto)*cant;
+    _actualizarLineaPrecio(row,cant,pack,precio+extCosto,subtotal);
+    return s+subtotal;
   },0);
   let fotosTotal=0;
   const fotosForm=document.getElementById('fotos-extras-form');
   if(fotosForm&&fotosForm.style.display!=='none'){
     const cant=parseInt(document.getElementById('fotos-cant')?.value||0);
     const tipo=document.getElementById('fotos-tipo')?.value||'general';
-    if(cant>0) fotosTotal=getPrecioFotos(tipo,cant)*cant;
+    if(cant>0) fotosTotal=ppuFotos(tipo,cant)*cant;
   }
   document.getElementById('total-rt').textContent=fmt(prodTotal+fotosTotal);
   if (typeof actualizarVideoReminder === 'function') actualizarVideoReminder();
@@ -3427,16 +3507,19 @@ function guardarPedido(){
     const ni=row.querySelector('.pf-nombre');
     const nombre=ni?ni.value.trim():'';
     const codigo=ni?(ni.dataset.codigo||'PERSONALIZADO'):'PERSONALIZADO';
-    const precioBase=Number(row.querySelector('.pf-price')?.value)||0;
+    const precioIngresado=Number(row.querySelector('.pf-price')?.value)||0;
     const extCosto=Number(row.querySelector('.pf-ext-cost')?.value||0);
     const extHojas=Number(row.querySelector('.pf-ext-n-hoja')?.value||0);
     const extPlantillas=Number(row.querySelector('.pf-ext-n-plant')?.value||0);
-    const precio=precioBase+extCosto;
     const cant=Math.max(1,Number(row.querySelector('.pf-cant')?.value||1));
+    // Si es precio de pack, se guarda el valor por unidad para que las sumas den el total del pack.
+    const precioPack=(row.dataset.pack==='1'&&cant>1)?precioIngresado:0;
+    const precioBase=precioPack?precioPack/cant:precioIngresado;
+    const precio=precioBase+extCosto;
     const marcoColor=row.querySelector('.pf-marco-color')?.value||'';
     if(nombre){
       for(let q=0;q<cant;q++){
-        prods.push({nombre,codigo,precio,precioBase,extCosto,extHojas,extPlantillas,marcoColor,estado:'',nota:'',proveedor:'',ultimoCambio:hoy,cantIdx:q,cantTotal:cant,uid:'u'+Date.now()+Math.random().toString(36).substr(2,6)});
+        prods.push({nombre,codigo,precio,precioBase,extCosto,extHojas,extPlantillas,marcoColor,estado:'',nota:'',proveedor:'',ultimoCambio:hoy,cantIdx:q,cantTotal:cant,...(precioPack&&{precioPack}),uid:'u'+Date.now()+Math.random().toString(36).substr(2,6)});
       }
     }
   });
@@ -3446,8 +3529,8 @@ function guardarPedido(){
     const cant=parseInt(document.getElementById('fotos-cant')?.value||0);
     const tipo=document.getElementById('fotos-tipo')?.value||'general';
     if(cant>0){
-      const ppu=getPrecioFotos(tipo,cant);
-      prods.push({nombre:`${cant} fotos extras`,codigo:tipo==='rn'?'Extra-NB':'Extra-baby',precio:ppu*cant,estado:'',nota:'',proveedor:'',ultimoCambio:hoy,soloWA:true,fotosDetalle:{cant,ppu,tipo}});
+      const ppu=ppuFotos(tipo,cant);
+      prods.push({nombre:`${cant} fotos extras`,codigo:codigoFotosExtra(tipo),precio:ppu*cant,estado:'',nota:'',proveedor:'',ultimoCambio:hoy,soloWA:true,fotosDetalle:{cant,ppu,tipo}});
     }
   }
   if(!prods.length){alert('Agregá al menos un producto.');return;}
@@ -3647,14 +3730,18 @@ function marcarContactado(key, checked){
 // ── TARIFAS FOTOS EXTRAS ──
 const TARIFAS_FOTOS_DEFAULT = {
   general:  [{hasta:10,p:8500},{hasta:20,p:8100},{hasta:30,p:7700},{hasta:999,p:7200}],
-  rn:       [{hasta:10,p:9000},{hasta:20,p:8600},{hasta:30,p:8100},{hasta:999,p:7700}]
+  rn:       [{hasta:10,p:9000},{hasta:20,p:8600},{hasta:30,p:8100},{hasta:999,p:7700}],
+  navidad:  [{hasta:999,p:6500}],
+  lifestyle:[{hasta:999,p:7000}]
 };
-function getTarifasFotos(){ try{ var s=localStorage.getItem("picabu_tarifas_fotos"); return s?JSON.parse(s):JSON.parse(JSON.stringify(TARIFAS_FOTOS_DEFAULT)); }catch(e){ return JSON.parse(JSON.stringify(TARIFAS_FOTOS_DEFAULT)); } }
+const CODIGOS_FOTOS_EXTRA = { rn:'Extra-NB', navidad:'Extra-NAV', lifestyle:'Extra-lifestyle' };
+function codigoFotosExtra(tipo){ return CODIGOS_FOTOS_EXTRA[tipo] || 'Extra-baby'; }
+function getTarifasFotos(){ var def=JSON.parse(JSON.stringify(TARIFAS_FOTOS_DEFAULT)); try{ var g=localStorage.getItem("picabu_tarifas_fotos"); return g?Object.assign(def,JSON.parse(g)):def; }catch(e){ return def; } }
 function saveTarifasFotos(obj){ localStorage.setItem("picabu_tarifas_fotos",JSON.stringify(obj)); }
 function renderTarifasFotos(){
   var t=getTarifasFotos();
   var lbls=["Hasta 10","Hasta 20","Hasta 30","Mas de 30"];
-  ["general","rn"].forEach(function(tipo){
+  ["general","rn","navidad","lifestyle"].forEach(function(tipo){
     var wrap=document.getElementById("tarifas-fotos-"+tipo);
     if(!wrap) return;
     var frag=document.createDocumentFragment();
@@ -3663,7 +3750,7 @@ function renderTarifasFotos(){
       row.style.cssText="display:flex;align-items:center;gap:8px;margin-bottom:6px;";
       var lbl=document.createElement("span");
       lbl.style.cssText="font-size:12px;color:#999;width:110px;flex-shrink:0;";
-      lbl.textContent=lbls[i]+" fotos";
+      lbl.textContent=t[tipo].length===1?"Cada foto":lbls[i]+" fotos";
       var sym=document.createElement("span");
       sym.style.cssText="font-size:12px;color:#999;";
       sym.textContent="$";
@@ -3687,19 +3774,32 @@ function actualizarTarifa(tipo,idx,valor){
   t[tipo][idx].p=Number(valor)||0;
   TARIFAS_FOTOS[tipo]=t[tipo];
   saveTarifasFotos(t);
+  if(typeof window.saveTarifasToFirebase==='function') window.saveTarifasToFirebase(t);
 }
 const TARIFAS_FOTOS = getTarifasFotos();
+// Tarifas recibidas de Firebase (cambios hechos en cualquier dispositivo)
+window.setTarifasFromFirebase = function(remotas){
+  saveTarifasFotos(Object.assign(getTarifasFotos(), remotas));
+  Object.assign(TARIFAS_FOTOS, getTarifasFotos());
+  var editando = document.activeElement && document.activeElement.closest && document.activeElement.closest('[id^="tarifas-fotos-"]');
+  if(!editando) renderTarifasFotos();
+};
 function getPrecioFotos(tipo, cant){
   const tabla = TARIFAS_FOTOS[tipo] || TARIFAS_FOTOS.general;
   const rango = tabla.find(r => cant <= r.hasta);
   return rango ? rango.p : tabla[tabla.length-1].p;
+}
+// Al editar un pedido, si no cambian tipo ni cantidad se respeta el precio por foto ya guardado.
+function ppuFotos(tipo, cant){
+  const previo = editCI!==null ? pedidos[editCI]?.prods.find(x=>x.soloWA&&x.fotosDetalle&&(x.fotosDetalle.tipo||'general')===tipo&&x.fotosDetalle.cant===cant) : null;
+  return previo ? previo.fotosDetalle.ppu : getPrecioFotos(tipo, cant);
 }
 function recalcFotos(){
   const cant = parseInt(document.getElementById('fotos-cant')?.value||0);
   const tipo = document.getElementById('fotos-tipo')?.value||'general';
   const resEl = document.getElementById('fotos-res');
   if(!cant||cant<1){if(resEl)resEl.textContent='';return;}
-  const ppu = getPrecioFotos(tipo, cant);
+  const ppu = ppuFotos(tipo, cant);
   const total = ppu * cant;
   if(resEl) resEl.textContent = `${cant} fotos × ${fmt(ppu)} = ${fmt(total)}`;
   recalc();
